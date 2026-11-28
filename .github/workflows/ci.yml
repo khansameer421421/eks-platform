@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.13.5
+      - run: terraform -chdir=terraform fmt -check -recursive
+      - run: terraform -chdir=terraform init -backend=false -input=false
+      - run: terraform -chdir=terraform validate
+      - uses: terraform-linters/setup-tflint@v4
+      - run: cd terraform && tflint --init && tflint --format compact
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkov (Terraform + Kubernetes)
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          framework: terraform,kubernetes,helm
+          soft_fail: true # report findings without blocking; tighten once baselined
+          output_format: cli
+
+  manifests:
+    runs-on: ubuntu-latest
+    env:
+      SCHEMA: https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Install kubeconform + kustomize
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz | tar xz -C /usr/local/bin
+          curl -sSL "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.7.1/kustomize_v5.7.1_linux_amd64.tar.gz" | tar xz -C /usr/local/bin
+      - name: Render and validate
+        run: |
+          K="kubeconform -strict -summary -schema-location default -schema-location $SCHEMA"
+          helm lint gitops/bootstrap gitops/platform-config/karpenter
+          helm template x gitops/bootstrap | $K -
+          helm template x gitops/platform-config/karpenter | $K -
+          for d in gitops/platform-config/istio gitops/platform-config/vault gitops/platform-config/monitoring gitops/apps/*/; do
+            kustomize build "$d" | $K -
+          done

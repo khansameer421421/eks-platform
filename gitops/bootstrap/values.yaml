@@ -1,0 +1,302 @@
+# Overridden by Terraform (terraform/argocd.tf) at bootstrap time.
+repoURL: https://github.com/YOUR_GITHUB_USER/eks-platform.git
+targetRevision: main
+cluster:
+  name: platform-prod
+  region: us-east-1
+  vpcId: vpc-00000000
+  karpenterNodeRole: platform-prod-karpenter-node
+  vaultKmsKeyId: 00000000-0000-0000-0000-000000000000
+
+# Shared scheduling rules for controllers that belong on the system node group.
+_system: &system
+  nodeSelector:
+    node-role/system: "true"
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+
+# Sync waves (lower = earlier):
+#  -10 cloud integration   -5 capacity + observability CRDs   -4..-2 mesh + secrets   0 config   10 workloads
+applications:
+
+  # ---------------------------------------------------------------- AWS integration
+  aws-load-balancer-controller:
+    enabled: true
+    wave: -10
+    namespace: kube-system
+    repoURL: https://aws.github.io/eks-charts
+    chart: aws-load-balancer-controller
+    version: 1.13.0
+    values:
+      clusterName: "{{ .Values.cluster.name }}"
+      region: "{{ .Values.cluster.region }}"
+      vpcId: "{{ .Values.cluster.vpcId }}"
+      replicaCount: 2
+      serviceAccount:
+        create: true
+        name: aws-load-balancer-controller # bound to an IAM role via EKS Pod Identity
+      <<: *system
+
+  # ---------------------------------------------------------------- Capacity
+  karpenter-config:
+    enabled: true
+    wave: -5
+    namespace: kube-system
+    path: gitops/platform-config/karpenter
+    values:
+      clusterName: "{{ .Values.cluster.name }}"
+      nodeRole: "{{ .Values.cluster.karpenterNodeRole }}"
+
+  # ---------------------------------------------------------------- Observability
+  kube-prometheus-stack:
+    enabled: true
+    wave: -5
+    namespace: monitoring
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    version: 72.0.0
+    syncOptions:
+      - ServerSideApply=true # CRDs are larger than the client-side annotation limit
+    values:
+      crds:
+        enabled: true
+      prometheus:
+        prometheusSpec:
+          retention: 15d
+          replicas: 2
+          # Discover ServiceMonitors / PodMonitors / rules from every namespace,
+          # not only ones carrying the Helm release label.
+          serviceMonitorSelectorNilUsesHelmValues: false
+          podMonitorSelectorNilUsesHelmValues: false
+          ruleSelectorNilUsesHelmValues: false
+          storageSpec:
+            volumeClaimTemplate:
+              spec:
+                storageClassName: gp3
+                accessModes: ["ReadWriteOnce"]
+                resources:
+                  requests:
+                    storage: 50Gi
+      alertmanager:
+        alertmanagerSpec:
+          replicas: 2
+      grafana:
+        # Admin password comes from Vault via External Secrets (platform-config/monitoring).
+        admin:
+          existingSecret: grafana-admin
+          userKey: admin-user
+          passwordKey: admin-password
+        persistence:
+          enabled: true
+          storageClassName: gp3
+          size: 10Gi
+        dashboardProviders:
+          dashboardproviders.yaml:
+            apiVersion: 1
+            providers:
+              - name: istio
+                folder: Istio
+                type: file
+                disableDeletion: true
+                options:
+                  path: /var/lib/grafana/dashboards/istio
+        dashboards:
+          istio:
+            istio-mesh:
+              gnetId: 7639
+              datasource: Prometheus
+            istio-service:
+              gnetId: 7636
+              datasource: Prometheus
+            istio-workload:
+              gnetId: 7630
+              datasource: Prometheus
+            istio-control-plane:
+              gnetId: 7645
+              datasource: Prometheus
+
+  # ---------------------------------------------------------------- Service mesh
+  istio-base:
+    enabled: true
+    wave: -4
+    namespace: istio-system
+    repoURL: https://istio-release.storage.googleapis.com/charts
+    chart: base
+    version: 1.26.0
+    values:
+      defaultRevision: default
+    ignoreDifferences:
+      - group: admissionregistration.k8s.io
+        kind: ValidatingWebhookConfiguration
+        jsonPointers:
+          - /webhooks/0/failurePolicy
+
+  # CNI plugin sets up traffic redirection on the node, so app pods need no
+  # NET_ADMIN init container and can run under Pod Security "baseline".
+  istio-cni:
+    enabled: true
+    wave: -4
+    namespace: istio-system
+    repoURL: https://istio-release.storage.googleapis.com/charts
+    chart: cni
+    version: 1.26.0
+    values:
+      profile: default
+      cni:
+        tolerations:
+          - operator: Exists # must run on every node, including system nodes
+
+  istiod:
+    enabled: true
+    wave: -3
+    namespace: istio-system
+    repoURL: https://istio-release.storage.googleapis.com/charts
+    chart: istiod
+    version: 1.26.0
+    values:
+      pilot:
+        autoscaleMin: 2
+        cni:
+          enabled: true
+        <<: *system
+      meshConfig:
+        accessLogFile: /dev/stdout
+        enablePrometheusMerge: true
+        outboundTrafficPolicy:
+          mode: REGISTRY_ONLY # egress must be declared with a ServiceEntry
+    ignoreDifferences:
+      - group: admissionregistration.k8s.io
+        kind: ValidatingWebhookConfiguration
+        jsonPointers:
+          - /webhooks/0/failurePolicy
+
+  istio-ingress:
+    enabled: true
+    wave: -2
+    namespace: istio-ingress
+    releaseName: istio-ingressgateway
+    repoURL: https://istio-release.storage.googleapis.com/charts
+    chart: gateway
+    version: 1.26.0
+    managedNamespaceMetadata:
+      labels:
+        istio-injection: enabled
+    values:
+      autoscaling:
+        minReplicas: 2
+        maxReplicas: 6
+      service:
+        type: LoadBalancer
+        annotations:
+          service.beta.kubernetes.io/aws-load-balancer-type: external
+          service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+          service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+          service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+
+  istio-config:
+    enabled: true
+    wave: 0
+    namespace: istio-system
+    path: gitops/platform-config/istio
+
+  # ---------------------------------------------------------------- Secrets
+  vault:
+    enabled: true
+    wave: -3
+    namespace: vault
+    repoURL: https://helm.releases.hashicorp.com
+    chart: vault
+    version: 0.30.0
+    ignoreDifferences:
+      - group: admissionregistration.k8s.io
+        kind: MutatingWebhookConfiguration
+        jqPathExpressions:
+          - .webhooks[]?.clientConfig.caBundle
+    values:
+      injector:
+        enabled: false # External Secrets Operator is the only consumer
+      server:
+        serviceAccount:
+          create: true
+          name: vault # bound to the KMS unseal role via EKS Pod Identity
+        dataStorage:
+          enabled: true
+          size: 10Gi
+          storageClass: gp3
+        auditStorage:
+          enabled: true
+          size: 10Gi
+          storageClass: gp3
+        affinity: |
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: vault
+                    component: server
+                topologyKey: topology.kubernetes.io/zone
+        ha:
+          enabled: true
+          replicas: 3
+          raft:
+            enabled: true
+            setNodeId: true
+            config: |
+              ui = true
+              cluster_name = "{{ .Values.cluster.name }}"
+
+              listener "tcp" {
+                address         = "[::]:8200"
+                cluster_address = "[::]:8201"
+                tls_disable     = 1
+                telemetry {
+                  unauthenticated_metrics_access = true
+                }
+              }
+
+              storage "raft" {
+                path = "/vault/data"
+                retry_join { leader_api_addr = "http://vault-0.vault-internal:8200" }
+                retry_join { leader_api_addr = "http://vault-1.vault-internal:8200" }
+                retry_join { leader_api_addr = "http://vault-2.vault-internal:8200" }
+              }
+
+              seal "awskms" {
+                region     = "{{ .Values.cluster.region }}"
+                kms_key_id = "{{ .Values.cluster.vaultKmsKeyId }}"
+              }
+
+              telemetry {
+                prometheus_retention_time = "30s"
+                disable_hostname          = true
+              }
+
+              service_registration "kubernetes" {}
+      serverTelemetry:
+        serviceMonitor:
+          enabled: true
+
+  external-secrets:
+    enabled: true
+    wave: -2
+    namespace: external-secrets
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    version: 0.17.0
+    values:
+      installCRDs: true
+      serviceMonitor:
+        enabled: true
+
+  secrets-config:
+    enabled: true
+    wave: 0
+    namespace: external-secrets
+    path: gitops/platform-config/vault
+
+  monitoring-config:
+    enabled: true
+    wave: 0
+    namespace: monitoring
+    path: gitops/platform-config/monitoring

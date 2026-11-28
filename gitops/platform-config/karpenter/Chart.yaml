@@ -1,0 +1,5 @@
+apiVersion: v2
+name: karpenter-config
+description: Karpenter EC2NodeClass and NodePools for general workloads (Spot-first with On-Demand fallback).
+type: application
+version: 1.0.0

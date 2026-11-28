@@ -1,0 +1,9 @@
+clusterName: platform-prod
+nodeRole: platform-prod-karpenter-node
+
+# Hard ceiling on what Karpenter may provision — protects the AWS bill.
+limits:
+  cpu: "200"
+  memory: 800Gi
+
+expireAfter: 720h # recycle nodes every 30 days to pick up patched AMIs

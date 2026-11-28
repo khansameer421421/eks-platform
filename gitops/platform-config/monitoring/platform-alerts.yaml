@@ -1,0 +1,48 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: platform-alerts
+  namespace: monitoring
+spec:
+  groups:
+    - name: karpenter
+      rules:
+        - alert: KarpenterNodePoolNearLimit
+          expr: |
+            karpenter_nodepools_usage{resource_type="cpu"}
+              / karpenter_nodepools_limit{resource_type="cpu"} > 0.8
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "NodePool {{ $labels.nodepool }} is above 80% of its CPU limit"
+            description: "Raise spec.limits.cpu in gitops/platform-config/karpenter or scale down workloads."
+        - alert: KarpenterCloudProviderErrors
+          expr: sum(rate(karpenter_cloudprovider_errors_total[5m])) by (controller, method) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Karpenter is getting errors from the EC2 API ({{ $labels.method }})"
+
+    - name: istio
+      rules:
+        - alert: IstioHigh5xxRate
+          expr: |
+            sum(rate(istio_requests_total{reporter="destination", response_code=~"5.."}[5m])) by (destination_service)
+              / sum(rate(istio_requests_total{reporter="destination"}[5m])) by (destination_service) > 0.05
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.destination_service }} is returning >5% 5xx"
+
+    - name: vault
+      rules:
+        - alert: VaultSealed
+          expr: vault_core_unsealed == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Vault pod {{ $labels.pod }} is sealed — check KMS permissions"

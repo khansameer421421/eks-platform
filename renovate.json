@@ -1,0 +1,24 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "labels": ["dependencies"],
+  "terraform": { "enabled": true },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Helm chart versions pinned in the ArgoCD app-of-apps values",
+      "fileMatch": ["^gitops/bootstrap/values\\.yaml$"],
+      "matchStrings": [
+        "repoURL: (?<registryUrl>https://\\S+)\\n\\s+chart: (?<depName>\\S+)\\n\\s+version: (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "helm"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Group Istio charts — they must move in lockstep",
+      "matchPackageNames": ["base", "istiod", "gateway", "cni"],
+      "groupName": "istio"
+    }
+  ]
+}

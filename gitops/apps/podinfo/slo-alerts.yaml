@@ -1,0 +1,48 @@
+# 99.9% availability SLO with multi-window burn-rate alerts (Google SRE workbook).
+# Error budget = 0.1%. A 14.4x burn rate exhausts a 30-day budget in ~2 days.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: podinfo-slo
+spec:
+  groups:
+    - name: podinfo-slo.recording
+      rules:
+        - record: podinfo:error_ratio:rate5m
+          expr: |
+            sum(rate(istio_requests_total{reporter="destination", destination_workload="podinfo", response_code=~"5.."}[5m]))
+              / sum(rate(istio_requests_total{reporter="destination", destination_workload="podinfo"}[5m]))
+        - record: podinfo:error_ratio:rate1h
+          expr: |
+            sum(rate(istio_requests_total{reporter="destination", destination_workload="podinfo", response_code=~"5.."}[1h]))
+              / sum(rate(istio_requests_total{reporter="destination", destination_workload="podinfo"}[1h]))
+        - record: podinfo:error_ratio:rate6h
+          expr: |
+            sum(rate(istio_requests_total{reporter="destination", destination_workload="podinfo", response_code=~"5.."}[6h]))
+              / sum(rate(istio_requests_total{reporter="destination", destination_workload="podinfo"}[6h]))
+    - name: podinfo-slo.alerts
+      rules:
+        - alert: PodinfoErrorBudgetFastBurn
+          expr: podinfo:error_ratio:rate1h > (14.4 * 0.001) and podinfo:error_ratio:rate5m > (14.4 * 0.001)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: podinfo is burning its error budget 14x too fast
+        - alert: PodinfoErrorBudgetSlowBurn
+          expr: podinfo:error_ratio:rate6h > (6 * 0.001) and podinfo:error_ratio:rate1h > (6 * 0.001)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: podinfo is burning its error budget 6x too fast
+        - alert: PodinfoP99LatencyHigh
+          expr: |
+            histogram_quantile(0.99,
+              sum(rate(istio_request_duration_milliseconds_bucket{reporter="destination", destination_workload="podinfo"}[5m])) by (le)
+            ) > 500
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: podinfo p99 latency is above 500ms

@@ -1,0 +1,18 @@
+# Reference workload showing every platform feature a team gets for free:
+# Karpenter Spot capacity, Istio mTLS + authz + retries, Vault secrets,
+# Prometheus SLO alerts and Grafana dashboards.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: podinfo
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+  - autoscaling.yaml
+  - mesh.yaml
+  - external-secret.yaml
+  - slo-alerts.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: podinfo
+    includeSelectors: false

@@ -1,0 +1,60 @@
+# Route public traffic from the shared gateway, with retries and timeouts.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: podinfo
+spec:
+  hosts:
+    - "*"
+  gateways:
+    - istio-ingress/public
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: podinfo.podinfo.svc.cluster.local
+            port:
+              number: 9898
+      timeout: 5s
+      retries:
+        attempts: 3
+        perTryTimeout: 2s
+        retryOn: 5xx,reset,connect-failure
+---
+# Eject pods that keep failing instead of sending them more traffic.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: podinfo
+spec:
+  host: podinfo.podinfo.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      http:
+        http1MaxPendingRequests: 100
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+# Zero-trust: only the ingress gateway and Prometheus may call podinfo.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: podinfo
+spec:
+  selector:
+    matchLabels:
+      app: podinfo
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/istio-ingress/sa/istio-ingressgateway
+    - from:
+        - source:
+            namespaces: ["monitoring"]

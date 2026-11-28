@@ -1,0 +1,65 @@
+{{- /*
+One Application per entry in .Values.applications.
+  - Helm-chart apps set `chart` + `repoURL` + `version`.
+  - In-repo apps set `path` (relative to this Git repo).
+  - `values` is rendered through `tpl`, so it may reference .Values.cluster.*
+    (cluster name, KMS key id, ...) which Terraform injects at bootstrap.
+*/ -}}
+{{- range $name, $app := .Values.applications }}
+{{- if $app.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $name }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $app.wave | default 0 | quote }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    {{- if $app.chart }}
+    repoURL: {{ $app.repoURL }}
+    chart: {{ $app.chart }}
+    targetRevision: {{ $app.version | quote }}
+    {{- else }}
+    repoURL: {{ $.Values.repoURL }}
+    targetRevision: {{ $.Values.targetRevision }}
+    path: {{ $app.path }}
+    {{- end }}
+    {{- if $app.values }}
+    helm:
+      releaseName: {{ $app.releaseName | default $name }}
+      valuesObject:
+        {{- tpl (toYaml $app.values) $ | nindent 8 }}
+    {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $app.namespace }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 10
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+    syncOptions:
+      - CreateNamespace=true
+      {{- range $app.syncOptions }}
+      - {{ . }}
+      {{- end }}
+    {{- with $app.managedNamespaceMetadata }}
+    managedNamespaceMetadata:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  {{- with $app.ignoreDifferences }}
+  ignoreDifferences:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

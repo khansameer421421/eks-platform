@@ -1,0 +1,38 @@
+{{- /*
+Every directory under gitops/apps/ becomes its own Application.
+Adding a service = adding a folder. No ArgoCD changes needed.
+*/ -}}
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: workloads
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: {{ .Values.repoURL }}
+        revision: {{ .Values.targetRevision }}
+        directories:
+          - path: gitops/apps/*
+  template:
+    metadata:
+      name: "app-{{`{{ .path.basename }}`}}"
+    spec:
+      project: default
+      source:
+        repoURL: {{ .Values.repoURL }}
+        targetRevision: {{ .Values.targetRevision }}
+        path: "{{`{{ .path.path }}`}}"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{`{{ .path.basename }}`}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false

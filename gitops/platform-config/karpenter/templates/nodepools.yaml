@@ -1,0 +1,56 @@
+{{- /*
+Two pools, same shape:
+  spot       (weight 100) — preferred, ~60-70% cheaper
+  on-demand  (weight 10)  — fallback when Spot capacity is unavailable
+Workloads that must not run on Spot add:
+  nodeSelector: { karpenter.sh/capacity-type: on-demand }
+*/ -}}
+{{- range $pool := list (dict "name" "spot" "weight" 100) (dict "name" "on-demand" "weight" 10) }}
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: {{ $pool.name }}
+spec:
+  weight: {{ $pool.weight }}
+  template:
+    metadata:
+      labels:
+        node-role/workload: "true"
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: default
+      expireAfter: {{ $.Values.expireAfter }}
+      requirements:
+        - key: karpenter.sh/capacity-type
+          operator: In
+          values: [{{ $pool.name | quote }}]
+        - key: kubernetes.io/arch
+          operator: In
+          values: ["amd64", "arm64"]
+        - key: karpenter.k8s.aws/instance-category
+          operator: In
+          values: ["c", "m", "r"]
+        - key: karpenter.k8s.aws/instance-generation
+          operator: Gt
+          values: ["5"]
+        - key: karpenter.k8s.aws/instance-size
+          operator: NotIn
+          values: ["nano", "micro", "small", "metal"]
+  limits:
+    cpu: {{ $.Values.limits.cpu | quote }}
+    memory: {{ $.Values.limits.memory }}
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 1m
+    budgets:
+      # Never disrupt more than 10% of nodes at once...
+      - nodes: "10%"
+      # ...and freeze voluntary disruption during business hours (UTC) on weekdays.
+      - nodes: "0"
+        reasons: ["Underutilized"]
+        schedule: "0 13 * * mon-fri"
+        duration: 10h
+{{- end }}

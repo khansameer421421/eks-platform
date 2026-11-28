@@ -1,0 +1,16 @@
+# Mesh-wide telemetry defaults: Prometheus metrics on, access logs only for errors
+# (keeps log volume and cost down while still capturing everything you debug with).
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: mesh-default
+  namespace: istio-system
+spec:
+  metrics:
+    - providers:
+        - name: prometheus
+  accessLogging:
+    - providers:
+        - name: envoy
+      filter:
+        expression: "response.code >= 400"
