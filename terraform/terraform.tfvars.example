@@ -3,7 +3,7 @@ region             = "us-east-1"
 kubernetes_version = "1.33"
 
 # Point ArgoCD at your fork of this repo.
-gitops_repo_url = "https://github.com/YOUR_GITHUB_USER/eks-platform.git"
+gitops_repo_url = "https://github.com/khansameer421421/eks-platform.git"
 gitops_revision = "main"
 
 # Dev: set true to save ~$65/month per extra NAT gateway.

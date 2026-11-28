@@ -1,5 +1,5 @@
 # Overridden by Terraform (terraform/argocd.tf) at bootstrap time.
-repoURL: https://github.com/YOUR_GITHUB_USER/eks-platform.git
+repoURL: https://github.com/khansameer421421/eks-platform.git
 targetRevision: main
 cluster:
   name: platform-prod

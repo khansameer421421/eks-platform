@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Point every GitOps reference at your fork: ./scripts/set-repo.sh <github-user>
+# Point every GitOps reference at a GitHub account: ./scripts/set-repo.sh <github-user>
+# Replaces whatever account the repo URLs currently use.
 set -euo pipefail
 USER_NAME="${1:?usage: $0 <github-user>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-grep -rl "YOUR_GITHUB_USER" "$ROOT" --exclude-dir=.git --exclude-dir=.terraform \
-  | xargs sed -i.bak "s/YOUR_GITHUB_USER/${USER_NAME}/g"
+grep -rlE "github.com/[A-Za-z0-9_-]+/eks-platform" "$ROOT" \
+  --exclude-dir=.git --exclude-dir=.terraform --exclude=set-repo.sh \
+  | xargs sed -i.bak -E "s#github.com/[A-Za-z0-9_-]+/eks-platform#github.com/${USER_NAME}/eks-platform#g"
 find "$ROOT" -name '*.bak' -delete
 echo "Repo URLs now point at github.com/${USER_NAME}/eks-platform"
