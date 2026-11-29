@@ -20,7 +20,13 @@ jobs:
       - run: terraform -chdir=terraform init -backend=false -input=false
       - run: terraform -chdir=terraform validate
       - uses: terraform-linters/setup-tflint@v4
-      - run: cd terraform && tflint --init && tflint --format compact
+      - name: tflint
+        working-directory: terraform
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # avoids GitHub API rate limits when tflint --init downloads plugins
+        run: |
+          tflint --init
+          tflint --format compact
 
   security:
     runs-on: ubuntu-latest
